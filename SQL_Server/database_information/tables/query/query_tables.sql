@@ -1,5 +1,5 @@
---USE [DatabaseName];
---GO
+USE [DatabaseName];
+GO
 
 /* ========== Columns ========== */
 WITH [cteColumnDataTypes] AS (
@@ -51,20 +51,23 @@ WITH [cteColumnDataTypes] AS (
 		[sys].[all_columns] [c]
 ),
 
-[cteTableColumns] AS (
+[cteColumns] AS (
 	SELECT
 		[t].[object_id] AS [ObjectId],
 		(
 			SELECT
 				[c].[name] AS [ColumnName],
 				[c].[column_id] AS [ColumnId],
-				COLUMNPROPERTY([c].[object_id], [c].[name], N'ordinal') AS [OrdinalPosition],
-				[cteCDT].[DataType],
 				[ep].[value] AS [ColumnDescription],
+				[cteCDT].[DataType],
+				COLUMNPROPERTY([c].[object_id], [c].[name], N'ordinal') AS [OrdinalPosition],
+				[c].[collation_name] AS [CollationName],
 				[c].[is_nullable] AS [IsNullable],
 				[c].[is_computed] AS [IsComputed],
 				[c].[is_hidden] AS [IsHidden],
-				[c].[is_masked] AS [IsMasked]
+				[c].[is_masked] AS [IsMasked],
+				[c].[graph_type_desc] AS [GraphType],
+				[c].[is_filestream] AS [IsFilestream]
 			FROM
 				[sys].[columns] [c]
 			LEFT JOIN
@@ -85,9 +88,9 @@ WITH [cteColumnDataTypes] AS (
 	SELECT
 		[c].[object_id] AS [ObjectId],
 		COUNT(*) AS [TotalColumnCount],
-		SUM(CASE WHEN [c].[is_computed] = 1 THEN 1 ELSE 0 END) AS [ComputedColumnsCount],
-		SUM(CASE WHEN [c].[is_hidden] = 1 THEN 1 ELSE 0 END) AS [HiddenColumnsCount],
-		SUM(CASE WHEN [c].[is_masked] = 1 THEN 1 ELSE 0 END) AS [MaskedColumnsCount]
+		SUM(CASE WHEN [c].[is_computed] = 1 THEN 1 ELSE 0 END) AS [ComputedColumnCount],
+		SUM(CASE WHEN [c].[is_hidden] = 1 THEN 1 ELSE 0 END) AS [HiddenColumnCount],
+		SUM(CASE WHEN [c].[is_masked] = 1 THEN 1 ELSE 0 END) AS [MaskedColumnCount]
 	FROM
 		[sys].[columns] [c]
 	INNER JOIN
@@ -109,7 +112,7 @@ WITH [cteColumnDataTypes] AS (
 		[object_id]
 ),
 
-/* ========== Primary key ========== */
+/* ========== Keys ========== */
 [ctePrimaryKey] AS (
 	SELECT
 		[t].[object_id] AS [ObjectId],
@@ -117,6 +120,7 @@ WITH [cteColumnDataTypes] AS (
 			SELECT
 				[kc].[name] AS [PrimaryKeyConstraintName],
 				[kc].[object_id] AS [PrimaryKeyConstraintObjectId],
+				[ep].[value] AS [PrimaryKeyConstraintDescription],
 				(
 					SELECT
 						[ic].[key_ordinal] AS [KeyOrdinal],
@@ -133,7 +137,18 @@ WITH [cteColumnDataTypes] AS (
 						[ic].[key_ordinal] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
 				) AS [PrimaryKeyColumns],
-				[ep].[value] AS [PrimaryKeyDescription]
+				(
+					SELECT
+						COUNT(*)
+					FROM
+						[sys].[index_columns] [ic]
+					WHERE
+						[ic].[object_id] = [kc].[parent_object_id]
+					AND
+						[ic].[index_id] = [kc].[unique_index_id]
+					AND
+						[ic].[key_ordinal] > 0
+				) AS [PrimaryKeyColumnCount]
 			FROM
 				[sys].[key_constraints] [kc]
 			LEFT JOIN
@@ -148,14 +163,14 @@ WITH [cteColumnDataTypes] AS (
 		[sys].[tables] [t]
 ),
 
-/* ========== Unique contraint ========== */
-[cteUniqueContraint] AS (
+[cteUniqueConstraint] AS (
 	SELECT
 		[t].[object_id] AS [ObjectId],
 		(
 			SELECT
 				[kc].[name] AS [UniqueConstraintName],
 				[kc].[object_id] AS [UniqueConstraintObjectId],
+				[ep].[value] AS [UniqueConstraintDescription],
 				(
 					SELECT
 						[ic].[key_ordinal] AS [KeyOrdinal],
@@ -172,7 +187,18 @@ WITH [cteColumnDataTypes] AS (
 						[ic].[key_ordinal] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
 				) AS [UniqueConstraintColumns],
-				[ep].[value] AS [UniqueConstraintDescription]
+				(
+					SELECT
+						COUNT(*)
+					FROM
+						[sys].[index_columns] [ic]
+					WHERE
+						[ic].[object_id] = [kc].[parent_object_id]
+					AND
+						[ic].[index_id] = [kc].[unique_index_id]
+					AND
+						[ic].[key_ordinal] > 0
+				) AS [UniqueConstraintColumnCount]
 			FROM
 				[sys].[key_constraints] [kc]
 			LEFT JOIN
@@ -187,6 +213,128 @@ WITH [cteColumnDataTypes] AS (
 		[sys].[tables] [t]
 ),
 
+[cteForeignKeys] AS (
+	SELECT
+		[t].[object_id] AS [ObjectId],
+		(
+			SELECT
+				[fk].[name] AS [ForeignKeyConstraintName],
+				[fk].[object_id] AS [ForeignKeyConstraintObjectId],
+				[ep].[value] [ForeignKeyConstraintDescription],
+				(
+					SELECT
+						COL_NAME([fkc].[parent_object_id], [fkc].[parent_column_id]) AS [ColumnName],
+						[fkc].[constraint_column_id] AS [ConstraintColumnId]
+					FROM
+						[sys].[foreign_key_columns] [fkc]
+					WHERE
+						[fkc].[constraint_object_id] = [fk].[object_id]
+					AND
+						[fkc].[parent_object_id] = [fk].[parent_object_id]
+					ORDER BY
+						[fkc].[constraint_column_id] ASC
+					FOR JSON PATH, INCLUDE_NULL_VALUES
+				) AS [ForeignKeyColumns],
+				(
+					SELECT
+						COUNT(*)
+					FROM
+						[sys].[foreign_key_columns] [fkc]
+					WHERE
+						[fkc].[constraint_object_id] = [fk].[object_id]
+					AND
+						[fkc].[parent_object_id] = [fk].[parent_object_id]
+				) AS [ForeignKeyColumnCount],
+				QUOTENAME(OBJECT_SCHEMA_NAME([fk].[referenced_object_id])) + N'.' + QUOTENAME(OBJECT_NAME([fk].[referenced_object_id])) AS [ReferencedObject],
+				(
+					SELECT
+						COL_NAME([fkc].[referenced_object_id], [fkc].[referenced_column_id]) AS [ColumnName],
+						OBJECT_SCHEMA_NAME([fkc].[referenced_object_id]) AS [ObjectSchema],
+						OBJECT_NAME([fkc].[referenced_object_id]) AS [ObjectName],
+						QUOTENAME(OBJECT_SCHEMA_NAME([fk].[parent_object_id])) + N'.' + QUOTENAME(OBJECT_NAME([fk].[parent_object_id])) + N'.' + QUOTENAME(COL_NAME([fkc].[parent_object_id], [fkc].[parent_column_id])) AS [ReferencedByColumn]
+					FROM
+						[sys].[foreign_key_columns] [fkc]
+					WHERE
+						[fkc].[constraint_object_id] = [fk].[object_id]
+					AND
+						[fkc].[referenced_object_id] = [fk].[referenced_object_id]
+					ORDER BY
+						[fkc].[constraint_column_id] ASC
+					FOR JSON PATH, INCLUDE_NULL_VALUES
+				) AS [ReferencedColumns],
+				[fk].[is_disabled] AS [IsDisabled],
+				[fk].[is_not_trusted] AS [IsNotTrusted],
+				[fk].[delete_referential_action_desc] AS [DeleteReferentialAction],
+				[fk].[update_referential_action_desc] AS [UpdateReferentialAction],
+				[fk].[is_system_named] AS [IsSystemNamed]
+			FROM
+				[sys].[foreign_keys] [fk]
+			LEFT JOIN
+				[sys].[extended_properties] [ep] ON [ep].[class] = 1 AND [ep].[name] = N'MS_Description' AND [fk].[object_id] = [ep].[major_id] AND [ep].[minor_id] = 0
+			WHERE
+				[fk].[parent_object_id] = [t].[object_id]
+			ORDER BY
+				[fk].[object_id] ASC
+			FOR JSON PATH, INCLUDE_NULL_VALUES
+		) AS [ForeignKeys]
+	FROM
+		[sys].[tables] [t]
+),
+
+/* ========== Constraints ========== */
+[cteCheckConstraints] AS (
+	SELECT
+		[t].[object_id] AS [ObjectId],
+		(
+			SELECT
+				[cc].[name] AS [CheckConstraintName],
+				[cc].[object_id] AS [CheckConstraintObjectId],
+				[ep].[value] [CheckConstraintDescription],
+				COL_NAME([cc].[parent_object_id], [cc].[parent_column_id]) AS [CheckConstraintOnColumn],
+				[cc].[definition] AS [CheckConstraintDefinition],
+				[cc].[uses_database_collation] AS [UsesDatabaseCollation],
+				[cc].[is_disabled] AS [IsDisabled],
+				[cc].[is_not_trusted] AS [IsNotTrusted],
+				[cc].[is_system_named] AS [IsSystemNamed]
+			FROM
+				[sys].[check_constraints] [cc]
+			LEFT JOIN
+				[sys].[extended_properties] [ep] ON [ep].[class] = 1 AND [ep].[name] = N'MS_Description' AND [cc].[object_id] = [ep].[major_id] AND [ep].[minor_id] = 0
+			WHERE
+				[cc].[parent_object_id] = [t].[object_id]
+			ORDER BY
+				[cc].[object_id] ASC
+			FOR JSON PATH, INCLUDE_NULL_VALUES
+		) AS [CheckConstraints]
+	FROM
+		[sys].[tables] [t]
+),
+
+[cteDefaultConstraints] AS (
+	SELECT
+		[t].[object_id] AS [ObjectId],
+		(
+			SELECT
+				[dc].[name] AS [DefaultConstraintName],
+				[dc].[object_id] AS [DefaultConstraintObjectId],
+				[ep].[value] AS [DefaultConstraintDescription],
+				COL_NAME([dc].[parent_object_id], [dc].[parent_column_id]) AS [DefaultConstraintOnColumn],
+				[dc].[definition] AS [DefaultConstraintDefinition],
+				[dc].[is_system_named] AS [IsSystemNamed]
+			FROM
+				[sys].[default_constraints] [dc]
+			LEFT JOIN
+				[sys].[extended_properties] [ep] ON [ep].[class] = 1 AND [ep].[name] = N'MS_Description' AND [dc].[object_id] = [ep].[major_id] AND [ep].[minor_id] = 0
+			WHERE
+				[dc].[parent_object_id] = [t].[object_id]
+			ORDER BY
+				[dc].[object_id] ASC
+			FOR JSON PATH, INCLUDE_NULL_VALUES
+		) AS [DefaultConstraints]
+	FROM
+		[sys].[tables] [t]
+),
+
 /* ========== Indexes ========== */
 [cteIndexes] AS (
 	SELECT
@@ -195,6 +343,7 @@ WITH [cteColumnDataTypes] AS (
 			SELECT
 				[i].[name] AS [IndexName],
 				[i].[index_id] AS [IndexId],
+				[ep].[value] AS [IndexDescription],
 				(
 					SELECT
 						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
@@ -211,25 +360,6 @@ WITH [cteColumnDataTypes] AS (
 						[ic].[key_ordinal] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
 				) AS [IndexColumns],
-				(
-					SELECT
-						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
-						[ic].[index_column_id] AS [IndexColumnId]
-					FROM
-						[sys].[index_columns] [ic]
-					WHERE
-						[ic].[object_id] = [i].[object_id]
-					AND
-						[ic].[index_id] = [i].[index_id]
-					AND
-						[ic].[key_ordinal] = 0
-					AND
-						[ic].[is_included_column] = 1
-					ORDER BY
-						[ic].[index_column_id]
-					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IncludedColumns],
-				[ep].[value] AS [IndexDescription],
 				[i].[is_unique] AS [IsUnique],
 				[i].[is_unique_constraint] AS [IsUniqueConstraint],
 				[i].[is_primary_key] AS [IsPrimaryKey],
@@ -252,6 +382,7 @@ WITH [cteColumnDataTypes] AS (
 			SELECT
 				[i].[name] AS [IndexName],
 				[i].[index_id] AS [IndexId],
+				[ep].[value] AS [IndexDescription],
 				(
 					SELECT
 						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
@@ -286,7 +417,6 @@ WITH [cteColumnDataTypes] AS (
 						[ic].[index_column_id]
 					FOR JSON PATH, INCLUDE_NULL_VALUES
 				) AS [IncludedColumns],
-				[ep].[value] AS [IndexDescription],
 				[i].[is_unique] AS [IsUnique],
 				[i].[is_unique_constraint] AS [IsUniqueConstraint],
 				[i].[is_primary_key] AS [IsPrimaryKey],
@@ -309,6 +439,7 @@ WITH [cteColumnDataTypes] AS (
 			SELECT
 				[xi].[name] AS [IndexName],
 				[xi].[index_id] AS [IndexId],
+				[ep].[value] AS [IndexDescription],
 				(
 					SELECT
 						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
@@ -328,7 +459,6 @@ WITH [cteColumnDataTypes] AS (
 				[xi].[xml_index_type_description] AS [XMLIndexTypeDescription],
 				[xi].[secondary_type_desc] AS [SecondaryTypeDesc],
 				[xi].[using_xml_index_id] AS [UsingXMLIndexId],
-				[ep].[value] AS [IndexDescription],
 				[xi].[is_unique] AS [IsUnique],
 				[xi].[is_unique_constraint] AS [IsUniqueConstraint],
 				[xi].[is_primary_key] AS [IsPrimaryKey],
@@ -351,22 +481,7 @@ WITH [cteColumnDataTypes] AS (
 			SELECT
 				[i].[name] AS [IndexName],
 				[i].[index_id] AS [IndexId],
-				(
-					SELECT
-						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
-						[ic].[key_ordinal] AS [IndexOrdinal]
-					FROM
-						[sys].[index_columns] [ic]
-					WHERE
-						[ic].[object_id] = [i].[object_id]
-					AND
-						[ic].[index_id] = [i].[index_id]
-					AND
-						[ic].[key_ordinal] > 0
-					ORDER BY
-						[ic].[key_ordinal] ASC
-					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IndexColumns],
+				[ep].[value] AS [IndexDescription],
 				(
 					SELECT
 						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
@@ -377,15 +492,10 @@ WITH [cteColumnDataTypes] AS (
 						[ic].[object_id] = [i].[object_id]
 					AND
 						[ic].[index_id] = [i].[index_id]
-					AND
-						[ic].[key_ordinal] = 0
-					AND
-						[ic].[is_included_column] = 1
 					ORDER BY
-						[ic].[index_column_id]
+						[ic].[index_column_id] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IncludedColumns],
-				[ep].[value] AS [IndexDescription],
+				) AS [IndexColumns],
 				[i].[is_unique] AS [IsUnique],
 				[i].[is_unique_constraint] AS [IsUniqueConstraint],
 				[i].[is_primary_key] AS [IsPrimaryKey],
@@ -408,22 +518,7 @@ WITH [cteColumnDataTypes] AS (
 			SELECT
 				[i].[name] AS [IndexName],
 				[i].[index_id] AS [IndexId],
-				(
-					SELECT
-						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
-						[ic].[key_ordinal] AS [IndexOrdinal]
-					FROM
-						[sys].[index_columns] [ic]
-					WHERE
-						[ic].[object_id] = [i].[object_id]
-					AND
-						[ic].[index_id] = [i].[index_id]
-					AND
-						[ic].[key_ordinal] > 0
-					ORDER BY
-						[ic].[key_ordinal] ASC
-					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IndexColumns],
+				[ep].[value] AS [IndexDescription],
 				(
 					SELECT
 						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
@@ -434,15 +529,10 @@ WITH [cteColumnDataTypes] AS (
 						[ic].[object_id] = [i].[object_id]
 					AND
 						[ic].[index_id] = [i].[index_id]
-					AND
-						[ic].[key_ordinal] = 0
-					AND
-						[ic].[is_included_column] = 1
 					ORDER BY
-						[ic].[index_column_id]
+						[ic].[index_column_id] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IncludedColumns],
-				[ep].[value] AS [IndexDescription],
+				) AS [IndexColumns],
 				[i].[is_unique] AS [IsUnique],
 				[i].[is_unique_constraint] AS [IsUniqueConstraint],
 				[i].[is_primary_key] AS [IsPrimaryKey],
@@ -465,22 +555,7 @@ WITH [cteColumnDataTypes] AS (
 			SELECT
 				[i].[name] AS [IndexName],
 				[i].[index_id] AS [IndexId],
-				(
-					SELECT
-						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
-						[ic].[key_ordinal] AS [IndexOrdinal]
-					FROM
-						[sys].[index_columns] [ic]
-					WHERE
-						[ic].[object_id] = [i].[object_id]
-					AND
-						[ic].[index_id] = [i].[index_id]
-					AND
-						[ic].[key_ordinal] > 0
-					ORDER BY
-						[ic].[key_ordinal] ASC
-					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IndexColumns],
+				[ep].[value] AS [IndexDescription],
 				(
 					SELECT
 						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
@@ -491,15 +566,10 @@ WITH [cteColumnDataTypes] AS (
 						[ic].[object_id] = [i].[object_id]
 					AND
 						[ic].[index_id] = [i].[index_id]
-					AND
-						[ic].[key_ordinal] = 0
-					AND
-						[ic].[is_included_column] = 1
 					ORDER BY
-						[ic].[index_column_id]
+						[ic].[index_column_id] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IncludedColumns],
-				[ep].[value] AS [IndexDescription],
+				) AS [IndexColumns],
 				[i].[is_unique] AS [IsUnique],
 				[i].[is_unique_constraint] AS [IsUniqueConstraint],
 				[i].[is_primary_key] AS [IsPrimaryKey],
@@ -517,7 +587,49 @@ WITH [cteColumnDataTypes] AS (
 			ORDER BY
 				[i].[index_id] ASC
 			FOR JSON PATH, INCLUDE_NULL_VALUES
-		) AS [NonclusteredColumnstoreIndexes]
+		) AS [NonclusteredColumnstoreIndexes],
+		(
+			SELECT
+				[i].[name] AS [IndexName],
+				[i].[index_id] AS [IndexId],
+				[ep].[value] AS [IndexDescription],
+				(
+					SELECT
+						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
+						[ic].[key_ordinal] AS [IndexOrdinal]
+					FROM
+						[sys].[index_columns] [ic]
+					WHERE
+						[ic].[object_id] = [i].[object_id]
+					AND
+						[ic].[index_id] = [i].[index_id]
+					AND
+						[ic].[key_ordinal] > 0
+					ORDER BY
+						[ic].[key_ordinal] ASC
+					FOR JSON PATH, INCLUDE_NULL_VALUES
+				) AS [IndexColumns],
+				[i].[is_unique] AS [IsUnique],
+				[i].[is_unique_constraint] AS [IsUniqueConstraint],
+				[i].[is_primary_key] AS [IsPrimaryKey],
+				[i].[is_disabled] AS [IsDisabled],
+				[i].[has_filter] AS [HasFilter],
+				[i].[filter_definition] AS [FilterDefinition],
+				[hi].[bucket_count] AS [BucketCount]
+			FROM
+				[sys].[indexes] [i]
+			LEFT JOIN
+				[sys].[hash_indexes] [hi] ON [i].[object_id] = [hi].[object_id] AND [i].[index_id] = [hi].[index_id]
+			LEFT JOIN
+				[sys].[extended_properties] [ep] ON [ep].[class] = 7 AND [ep].[name] = N'MS_Description' AND [i].[object_id] = [ep].[major_id] AND [i].[index_id] = [ep].[minor_id]
+			WHERE
+				[i].[object_id] = [t].[object_id]
+			AND
+				[i].[type_desc] = N'NONCLUSTERED HASH'
+			ORDER BY
+				[i].[index_id] ASC
+			FOR JSON PATH, INCLUDE_NULL_VALUES
+		) AS [NonclusteredHashIndexes]
 	FROM
 		[sys].[tables] [t]
 ),
@@ -607,7 +719,7 @@ WITH [cteColumnDataTypes] AS (
 [cteStatisticsCounts] AS (
 	SELECT
 		[st].[object_id] AS [ObjectId],
-		COUNT(*) AS [TotalStatisticsCount]
+		COUNT(*) AS [StatisticsCount]
 	FROM
 		[sys].[stats] [st]
 	GROUP BY
@@ -718,6 +830,206 @@ WITH [cteColumnDataTypes] AS (
         [sys].[allocation_units] [au] ON [au].[container_id] = CASE WHEN [au].[type] IN (1, 3) THEN [p].[hobt_id] ELSE [p].[partition_id] END 
     GROUP BY 
         [t].[object_id]
+),
+
+/* ========== Internal tables ========== */
+[cteInternalTables] AS (
+	SELECT
+		[t].[object_id] AS [ObjectId],
+		(
+			SELECT
+				[it].[name] AS [InternalTableName],
+				[it].[object_id] AS [InternalTableObjectId],
+				OBJECT_SCHEMA_NAME([it].[object_id]) AS [InternalTableSchema],
+				(
+					SELECT
+						[ac].[name] AS [ColumnName],
+						[ac].[column_id] AS [ColumnId],
+						[cteCDT].[DataType],
+						COLUMNPROPERTY([ac].[object_id], [ac].[name], N'ordinal') AS [OrdinalPosition],
+						[ac].[collation_name] AS [CollationName],
+						[ac].[is_nullable] AS [IsNullable]
+					FROM
+						[sys].[all_columns] [ac]
+					LEFT JOIN
+						[cteColumnDataTypes] [cteCDT] ON [ac].[object_id] = [cteCDT].[ObjectId] AND [ac].[column_id] = [cteCDT].[ColumnId]
+					WHERE
+						[ac].[object_id] = [it].[object_id]
+					ORDER BY
+						[OrdinalPosition] ASC
+					FOR JSON PATH, INCLUDE_NULL_VALUES
+				) AS [InternalTableColumns],
+				[it].[internal_type_desc] AS [InternalType],
+				[it].[parent_minor_id] AS [ParentMinorId]
+			FROM
+				[sys].[internal_tables] [it]
+			WHERE
+				[it].[parent_id] = [t].[object_id]
+			ORDER BY
+				[it].[name] ASC
+			FOR JSON PATH, INCLUDE_NULL_VALUES
+		) AS [InternalTables]
+	FROM
+		[sys].[tables] [t]
+),
+
+/* ========== File Table Metadata ========== */
+[cteFileTableMetadata] AS (
+	SELECT
+		[f].[object_id] AS [ObjectId],
+		[f].[is_enabled] AS [IsEnabled],
+		[f].[directory_name] AS [DirectoryName],
+		[f].[filename_collation_name] AS [FilenameCollation],
+		(
+			SELECT
+				OBJECT_NAME([fsdo].[object_id]) AS [ObjectName],
+				[fsdo].[object_id] AS [ObjectId],
+				OBJECT_SCHEMA_NAME([fsdo].[object_id]) AS [ObjectSchema]
+			FROM
+				[sys].[filetable_system_defined_objects] [fsdo]
+			WHERE
+				[fsdo].[parent_object_id] = [f].[object_id] 
+			ORDER BY
+				[ObjectSchema] ASC,
+				[ObjectName] ASC
+			FOR JSON PATH, INCLUDE_NULL_VALUES
+		) AS [FiletableSystemDefinedObjects]
+	FROM
+		[sys].[filetables] [f]
+),
+
+/* ========== External Table Metadata ========== */
+[cteExternalTableMetadata] AS (
+	SELECT
+		[t].[object_id] AS [ObjectId],
+		(
+			SELECT
+				(
+					SELECT
+						COL_NAME([etc].[object_id], [etc].[column_id]) AS [ColumnName],
+						[etc].[partition_column_ordinal] AS [PartitionColumnOrdinal],
+						[etc].[hash_column_ordinal] AS [HashColumnOrdinal],
+						[etpc].[ordinal_id] AS [OrdinalId]
+					FROM
+						[sys].[external_table_columns] [etc]
+					LEFT JOIN
+						[sys].[external_table_partitioning_columns] [etpc] ON [etc].[object_id] = [etpc].[object_id] AND [etc].[column_id] = [etpc].[column_id]
+					WHERE
+						[etc].[object_id] = [t].[object_id]
+					ORDER BY
+						COLUMNPROPERTY([etc].[object_id], COL_NAME([etc].[object_id], [etc].[column_id]), N'ordinal') ASC
+					FOR JSON PATH, INCLUDE_NULL_VALUES
+				) AS [ExternalTableColumnMetadata],
+				(
+					SELECT
+						[eds].[name] AS [DataSourceName],
+						[eds].[location] AS [DataSourceLocation],
+						[eds].[type_desc] AS [DataSourceType],
+						[eds].[credential_id] AS [DataSourceCredentialId],
+						[eds].[connection_options] AS [DataSourceConnectionOptions],
+						[eds].[pushdown] AS [DataSourcePushdown],
+						[eds].[resource_manager_location] AS [ResourceManagerLocation], -- External Data Source Type = HADOOP
+						[eds].[database_name] AS [DatabaseName], -- External Data Source Type = RDBMS or SHARED_MAP_NAME.
+						[eds].[shard_map_name] AS [ShardMapName] -- External Data Source Type = SHARED_MAP_NAME
+					FROM
+						[sys].[external_data_sources] [eds]
+					WHERE
+						[eds].[data_source_id] = [et].[data_source_id]
+					ORDER BY
+						[eds].[name] ASC
+					FOR JSON PATH, INCLUDE_NULL_VALUES
+				) AS [ExternalTableDataSource],
+				(
+					SELECT
+						[eff].[name] AS [FileFormatName],
+						[eff].[format_type] AS [FileFormatFormatType],
+						[eff].[field_terminator] AS [FileFormatFieldTerminator],
+						[eff].[string_delimiter] AS [FileFormatStringDelimiter],
+						[eff].[date_format] AS [FileFormatDateFormat],
+						[eff].[use_type_default] AS [FileFormatUseTypeDefault],
+						[eff].[serde_method] AS [FileFormatSerdeMethod],
+						[eff].[row_terminator] AS [FileFormatRowTerminator],
+						[eff].[encoding] AS [FileFormatEncoding],
+						[eff].[data_compression] AS [FileFormatDataCompression],
+						[eff].[first_row] AS [FileFormatFirstRow],
+						[eff].[parser_version] AS [FileFormatParserVersion]
+					FROM
+						[sys].[external_file_formats] [eff]
+					WHERE
+						[eff].[file_format_id] = [et].[file_format_id]
+					ORDER BY
+						[eff].[name] ASC
+					FOR JSON PATH, INCLUDE_NULL_VALUES
+				) AS [ExternalTableFileFormat], -- External Data Source Type = HADOOP
+				[et].[location] AS [ExternalTableLocation], -- External Data Source Type = HADOOP
+				[et].[reject_type] AS [ExternalTableRejectType], -- External Data Source Type = HADOOP
+				[et].[reject_value] AS [ExternalTableRejectValue], -- External Data Source Type = HADOOP
+				[et].[reject_sample_value] AS [ExternalTableRejectSampleValue], -- External Data Source Type = HADOOP
+				[et].[distribution_desc] AS [ExternalTableDistribution], -- External Data Source Type = SHARD_MAP_MANAGER
+				[et].[sharding_col_id] AS [ExternalTableShardingColId], -- External Data Source Type = SHARD_MAP_MANAGER
+				[et].[remote_schema_name] AS [ExternalTableRemoteSchemaName], -- External Data Source Type = SHARD_MAP_MANAGER
+				[et].[remote_object_name] AS [ExternalTableRemoteObjectName], -- External Data Source Type = SHARD_MAP_MANAGER
+				[et].[rejected_row_location] AS [ExternalTableRejectedRowLocation],
+				[et].[table_options] AS [ExternalTableTableOptions],
+				[et].[partition_desc] AS [ExternalTablePartitionType]
+			FROM
+				[sys].[external_tables] [et]
+			WHERE
+				[et].[object_id] = [t].[object_id] 
+			FOR JSON PATH, INCLUDE_NULL_VALUES
+		) AS [ExternalTableMetadata]
+	FROM
+		[sys].[tables] [t]
+	WHERE
+		[t].[is_external] = 1
+),
+
+/* ========== Ledger Table Metadata ========== */
+[cteLedgerHistory] AS (
+	SELECT
+		[t].[object_id] AS [ObjectId],
+		(
+			SELECT
+				[lth].[schema_name] AS [SchemaName], -- Included, because schema could change.
+				[lth].[table_name] AS [TableName], -- Included, because table name could change.
+				[lth].[ledger_view_schema_name] AS [LedgerViewSchemaName], -- Included, because schema could change.
+				[lth].[ledger_view_name] AS [LedgerViewName], -- Included, because view name could change.
+				[lth].[operation_type_desc] AS [OperationType],
+				[lth].[transaction_id] AS [TransactionId],
+				[lth].[sequence_number] AS [SequenceNumber]
+			FROM 
+				[sys].[ledger_table_history] [lth]
+			LEFT JOIN
+				[sys].[database_ledger_transactions] [dlt] ON [lth].[transaction_id] = [dlt].[transaction_id]
+			WHERE
+				[lth].[object_id] = [t].[object_id]
+			ORDER BY
+				[dlt].[commit_time] ASC,
+				[lth].[transaction_id] ASC,
+				[lth].[sequence_number] ASC 
+			FOR JSON PATH, INCLUDE_NULL_VALUES
+		) AS [LedgerTableHistory],
+		(
+			SELECT
+				[lch].[column_name] AS [ColumnName], -- Included, because column name could change.
+				[lch].[column_id] AS [ColumnId],
+				[lch].[operation_type_desc] AS [OperationType],
+				[lch].[transaction_id] AS [TransactionId],
+				[lch].[sequence_number] AS [SequenceNumber]
+			FROM 
+				[sys].[ledger_column_history] [lch]
+			LEFT JOIN
+				[sys].[database_ledger_transactions] [dlt] ON [lch].[transaction_id] = [dlt].[transaction_id]
+			WHERE
+				[lch].[object_id] = [t].[object_id]
+			ORDER BY
+				[dlt].[commit_time] ASC,
+				[lch].[transaction_id] ASC,
+				[lch].[sequence_number] ASC
+			FOR JSON PATH, INCLUDE_NULL_VALUES
+		) AS [LedgerColumnHistory]
+	FROM
+		[sys].[tables] [t]
 )
 
 SELECT
@@ -729,37 +1041,38 @@ SELECT
 	[t].[create_date] AS [CreatedOn], 
 	[t].[modify_date] AS [LastModifiedOn], 
 	[ep].[value] AS [Description],
-	/* ========== Columns ========== */
-	[cteTC].[Columns],
-	COALESCE([cteCS].[TotalColumnCount], 0) AS [TotalColumnCount],
-	CASE
-		WHEN [cteCS].[ComputedColumnsCount] > 0 
-			THEN CAST(1 AS bit)
-		ELSE
-			CAST(0 AS bit)
-	END AS [HasComputedColumns],
-	[cteCS].[ComputedColumnsCount],
-	CASE
-		WHEN [cteCS].[HiddenColumnsCount] > 0 
-			THEN CAST(1 AS bit)
-		ELSE
-			CAST(0 AS bit)
-	END AS [HasHiddenColumns],
-	[cteCS].[HiddenColumnsCount],
-	CASE
-		WHEN [cteCS].[MaskedColumnsCount] > 0 
-			THEN CAST(1 AS bit)
-		ELSE
-			CAST(0 AS bit)
-	END AS [HasMaskedColumns],
-	[cteCS].[MaskedColumnsCount],
-	[cteRC].[RowCount],
 	CASE
 		WHEN [t].[principal_id] IS NULL
 			THEN N'dbo'
 		ELSE
 			[dp].[name]
 	END AS [OwningPrincipal],
+	[cteRC].[RowCount],
+	/* ========== Columns ========== */
+	[cteC].[Columns],
+	[t].[max_column_id_used] AS [MaxColumnIdUsed],
+	COALESCE([cteCS].[TotalColumnCount], 0) AS [TotalColumnCount],
+	CASE
+		WHEN [cteCS].[ComputedColumnCount] > 0 
+			THEN CAST(1 AS bit)
+		ELSE
+			CAST(0 AS bit)
+	END AS [HasComputedColumns],
+	[cteCS].[ComputedColumnCount],
+	CASE
+		WHEN [cteCS].[HiddenColumnCount] > 0 
+			THEN CAST(1 AS bit)
+		ELSE
+			CAST(0 AS bit)
+	END AS [HasHiddenColumns],
+	[cteCS].[HiddenColumnCount],
+	CASE
+		WHEN [cteCS].[MaskedColumnCount] > 0 
+			THEN CAST(1 AS bit)
+		ELSE
+			CAST(0 AS bit)
+	END AS [HasMaskedColumns],
+	[cteCS].[MaskedColumnCount],
 	/* ========== Keys ========== */
 	CASE
 		WHEN [ctePK].[PrimaryKey] IS NOT NULL
@@ -775,6 +1088,28 @@ SELECT
 			CAST(0 AS bit)
 	END AS [HasUniqueConstraint],
 	[cteUC].[UniqueConstraint],
+	CASE
+		WHEN [cteFK].[ForeignKeys] IS NOT NULL
+			THEN CAST(1 AS bit)
+		ELSE
+			CAST(0 AS bit)
+	END AS [HasForeignKey],
+	[cteFK].[ForeignKeys],
+	/* ========== Constraints ========== */
+	CASE
+		WHEN [cteCC].[CheckConstraints] IS NOT NULL
+			THEN CAST(1 AS bit)
+		ELSE
+			CAST(0 AS bit)
+	END AS [HasCheckConstraints],
+	[cteCC].[CheckConstraints],
+	CASE
+		WHEN [cteDC].[DefaultConstraints] IS NOT NULL
+			THEN CAST(1 AS bit)
+		ELSE
+			CAST(0 AS bit)
+	END AS [HasDefaultConstraints],
+	[cteDC].[DefaultConstraints],
 	/* ========== Indexes ========== */
 	CASE
 		WHEN [cteI].[ClusteredIndexes] IS NOT NULL
@@ -818,6 +1153,13 @@ SELECT
 			CAST(0 AS bit)
 	END AS [HasNonclusteredColumnstoreIndex],
 	[cteI].[NonclusteredColumnstoreIndexes],
+	CASE
+		WHEN [cteI].[NonclusteredHashIndexes] IS NOT NULL
+			THEN CAST(1 AS bit)
+		ELSE
+			CAST(0 AS bit)
+	END AS [HasNonclusteredHashIndex],
+	[cteI].[NonclusteredHashIndexes],
 	/* ========== Triggers ========== */
 	CASE
 		WHEN [cteTrg].[Triggers] IS NOT NULL
@@ -842,8 +1184,14 @@ SELECT
 	END AS [HasDisabledTriggers],
 	COALESCE([cteTrgs].[DisabledTriggersCount], 0) AS [DisabledTriggersCount],
 	/* ========== Statistics ========== */
+	CASE
+		WHEN [cteSC].[StatisticsCount] > 0
+			THEN CAST(1 AS bit)
+		ELSE
+			CAST(0 AS bit)
+	END AS [HasStatistics],
+	[cteSC].[StatisticsCount],
 	[cteS].[Statistics],
-	[cteSC].[TotalStatisticsCount],
 	/* ========== Dependencies ========== */
 	[cteRfO].[ReferencingObjects],
 	[cteRfdO].[ReferencedObjects],
@@ -870,7 +1218,97 @@ SELECT
     (1.0 * ISNULL([cteTPag].[IndexPages], 0) * 8) / 1024 / 1024 AS [IndexSizeGB],
     ISNULL([cteTPag].[DataPages], 0) * 8 AS [DataSizeKB],
     (1.0 * ISNULL([cteTPag].[DataPages], 0) * 8) / 1024 AS [DataSizeMB],
-    (1.0 * ISNULL([cteTPag].[DataPages], 0) * 8) / 1024 / 1024 AS [DataSizeGB]
+    (1.0 * ISNULL([cteTPag].[DataPages], 0) * 8) / 1024 / 1024 AS [DataSizeGB],
+	/* ========== Internal Tables ========== */
+	CASE
+		WHEN [cteIT].[InternalTables] IS NOT NULL
+			THEN CAST(1 AS bit)
+		ELSE
+			CAST(0 AS bit)
+	END AS [HasInternalTables],
+	[cteIT].[InternalTables],
+	/* ========== File Table Metadata ========== */
+	[t].[is_filetable] AS [IsFiletable],
+	[cteFTM].[IsEnabled],
+	[cteFTM].[DirectoryName],
+	[cteFTM].[FilenameCollation],
+	[cteFTM].[FiletableSystemDefinedObjects],
+	/* ========== Graph Table Metadata ========== */
+	CASE
+		WHEN [t].[is_node] = 1 OR [t].[is_edge] = 1
+			THEN CAST(1 AS bit)
+		ELSE
+			CAST(0 AS bit)
+	END AS [IsGraphTable],
+	[t].[is_node] AS [IsNode],
+	[t].[is_edge] AS [IsEdge],
+	/* ========== Change Tracking ========== */
+	CASE
+		WHEN [ctt].[object_id] IS NOT NULL
+			THEN CAST(1 AS bit)
+		ELSE
+			CAST(0 AS bit)
+	END AS [IsChangeTrackingTable],
+	[ctt].[is_track_columns_updated_on] AS [IsTrackColumnsUpdatedOn],
+	[ctt].[min_valid_version] AS [MinValidVersion],
+	[ctt].[begin_version] AS [BeginVersion],
+	[ctt].[cleanup_version] AS [CleanupVersion],
+	/* ========== Temporal Table Metadata ========== */
+	[t].[temporal_type_desc] AS [TemporalType],
+	[t].[history_table_id] AS [HistoryTableId],
+	OBJECT_SCHEMA_NAME([t].[history_table_id]) AS [HistoryTableSchema],
+	OBJECT_NAME([t].[history_table_id]) AS [HistoryTableName],
+	[t].[history_retention_period] AS [HistoryRetentionPeriod],
+	[t].[history_retention_period_unit_desc] AS [HistoryRetentionPeriodUnit],
+	/* ========== Period ========== */
+	[p].[name] AS [PeriodName],
+	[p].[period_type_desc] AS [PeriodType],
+	COL_NAME([p].[object_id], [p].[start_column_id]) AS [StartColumn],
+	COL_NAME([p].[object_id], [p].[end_column_id]) AS [EndColumn],
+	/* ========== External Table Metadata ========== */
+	[t].[is_external] AS [IsExternalTable],
+	[cteETM].[ExternalTableMetadata],
+	/* ========== Ledger Table Metadata ========== */
+	CASE
+		WHEN [t].[ledger_type] <> 0
+			THEN CAST(1 AS bit)
+		ELSE
+			CAST(0 AS bit)
+	END AS [IsLedgerTable],
+	[t].[ledger_type_desc] AS [LedgerType],
+	[t].[is_dropped_ledger_table] AS [IsDroppedLedgerTable],
+	[t].[ledger_view_id] AS [LedgerViewId],
+	OBJECT_SCHEMA_NAME([t].[ledger_view_id]) AS [LedgerViewSchema],
+	OBJECT_NAME([t].[ledger_view_id]) AS [LedgerViewName],
+	[cteLH].[LedgerTableHistory],
+	[cteLH].[LedgerColumnHistory],
+	/* ========== Other ========== */
+	[t].[is_published] AS [IsPublished], 
+	[t].[is_schema_published] AS [IsSchemaPublished],
+	CASE
+		WHEN [t].[lob_data_space_id] > 0
+			THEN CAST(1 AS bit)
+		ELSE
+			CAST(0 AS bit)
+	END AS [HasLOBData],
+	[t].[lob_data_space_id] AS [LobDataSpaceId],
+	[t].[uses_ansi_nulls] AS [UsesAnsiNulls], 
+	[t].[is_replicated] AS [IsReplicated], 
+	[t].[has_replication_filter] AS [HasReplicationFilter],
+	[t].[durability_desc] AS [Durability], 
+	[t].[lock_escalation_desc] AS [LockEscalation],
+	[t].[lock_on_bulk_load] AS [LockOnBulkLoad],
+	[t].[is_memory_optimized] AS [IsMemoryOptimized],
+	[t].[is_tracked_by_cdc] AS [IsTrackedByCdc],
+	[t].[is_merge_published] AS [IsMergePublished],
+	[t].[is_sync_tran_subscribed] AS [IsSyncTranSubscribed],
+	[t].[text_in_row_limit] AS [TextInRowLimit],
+	[t].[large_value_types_out_of_row] AS [LargeValueTypesOutOfRow],
+	[t].[has_unchecked_assembly_data] AS [HasUncheckedAssemblyData],
+	[t].[is_remote_data_archive_enabled] AS [IsRemoteDataArchiveEnabled],
+	[t].[filestream_data_space_id] AS [FilestreamDataSpaceId],
+	[t].[data_retention_period] AS [DataRetentionPeriod],
+	[t].[data_retention_period_unit_desc] AS [DataRetentionPeriodUnit]
 FROM
 	[sys].[tables] [t]
 LEFT JOIN
@@ -880,13 +1318,19 @@ LEFT JOIN
 LEFT JOIN
 	[cteColumnStats] [cteCS] ON [t].[object_id] = [cteCS].[ObjectId]
 LEFT JOIN
-	[cteTableColumns] [cteTC] ON [t].[object_id] = [cteTC].[ObjectId]
+	[cteColumns] [cteC] ON [t].[object_id] = [cteC].[ObjectId]
 LEFT JOIN
 	[cteRowCount] [cteRC] ON [t].[object_id] = [cteRC].[ObjectId]
 LEFT JOIN
 	[ctePrimaryKey] [ctePK] ON [t].[object_id] = [ctePK].[ObjectId]
 LEFT JOIN
-	[cteUniqueContraint] [cteUC] ON [t].[object_id] = [cteUC].[ObjectId]
+	[cteUniqueConstraint] [cteUC] ON [t].[object_id] = [cteUC].[ObjectId]
+LEFT JOIN
+	[cteForeignKeys] [cteFK] ON [t].[object_id] = [cteFK].[ObjectId]
+LEFT JOIN
+	[cteCheckConstraints] [cteCC] ON [t].[object_id] = [cteCC].[ObjectId]
+LEFT JOIN
+	[cteDefaultConstraints] [cteDC] ON [t].[object_id] = [cteDC].[ObjectId]
 LEFT JOIN
 	[cteIndexes] [cteI] ON [t].[object_id] = [cteI].[ObjectId]
 LEFT JOIN
@@ -904,4 +1348,19 @@ LEFT JOIN
 LEFT JOIN
 	[ctePermissions] [cteP] ON [t].[object_id] = [cteP].[ObjectId]
 LEFT JOIN
-	[cteTablePages] [cteTPag] ON [t].[object_id] = [cteTPag].[ObjectId];
+	[cteTablePages] [cteTPag] ON [t].[object_id] = [cteTPag].[ObjectId]
+LEFT JOIN
+	[cteInternalTables] [cteIT] ON [t].[object_id] = [cteIT].[ObjectId]
+LEFT JOIN
+	[cteFileTableMetadata] [cteFTM] ON [t].[object_id] = [cteFTM].[ObjectId]
+LEFT JOIN
+	[sys].[change_tracking_tables] [ctt] ON [t].[object_id] = [ctt].[object_id]
+LEFT JOIN
+	[sys].[periods] [p] ON [t].[object_id] = [p].[object_id]
+LEFT JOIN
+	[cteExternalTableMetadata] [cteETM] ON [t].[object_id] = [cteETM].[ObjectId]
+LEFT JOIN
+	[cteLedgerHistory] [cteLH] ON [t].[object_id] = [cteLH].[ObjectId]
+ORDER BY
+	[SchemaName] ASC,
+	[TableName] ASC;
