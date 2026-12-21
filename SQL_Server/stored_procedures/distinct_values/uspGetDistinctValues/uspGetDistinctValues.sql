@@ -28,10 +28,10 @@ BEGIN
 		;THROW 50000, N'No schema provided.', 1;
 	END
 	ELSE IF @Name IS NULL BEGIN
-		;THROW 50000, N'No table or view name provided.', 1;
+		;THROW 50000, N'No table or view provided.', 1;
 	END
 	ELSE IF @ColumnName IS NULL BEGIN
-		;THROW 50000, N'No column name provided.', 1;
+		;THROW 50000, N'No column provided.', 1;
 	END
 
 	DECLARE @QuotedDatabaseName nvarchar(258) = QUOTENAME(DB_NAME());
@@ -55,29 +55,29 @@ BEGIN
 
 	
 	IF @SchemaId IS NULL BEGIN
-		DECLARE @SchemaNameError nvarchar(512) = N'The schema ' + @QuotedSchema + N' does not exist in the database ' + @QuotedDatabaseName + N'.';
-		THROW 50000, @SchemaNameError, 1;
+		DECLARE @SchemaError nvarchar(1024) = N'The schema ' + @QuotedSchema + N' does not exist in the database ' + @QuotedDatabaseName + N'.';
+		THROW 50000, @SchemaError, 1;
 	END
 	ELSE IF @ObjectId IS NULL BEGIN
-		DECLARE @ObjectError nvarchar(512) = N'The object ' + @QuotedName + N' does not exist in the database ' + @QuotedDatabaseName + N'.';
+		DECLARE @ObjectError nvarchar(1024) = N'The table or view ' + @QuotedName + N' does not exist in the database ' + @QuotedDatabaseName + N'.';
 		THROW 50000, @ObjectError, 1;
 	END
 	ELSE IF @Type NOT IN (N'U', N'V') BEGIN
-		DECLARE @TypeError nvarchar(512) = N'The specified object must be a user table or view. Current object type: ' + @TypeDescription;
+		DECLARE @TypeError nvarchar(1024) = N'The specified object must be a user table or view. Current object type: ' + @TypeDescription;
 		THROW 50000, @TypeError, 1;
 	END
 	ELSE IF @ColumnId IS NULL BEGIN
-		DECLARE @ColumnNameError nvarchar(512) = N'The column ' + QUOTENAME(@ColumnName) + N' does not exist in ' + @QuotedName + N'.';
-		THROW 50000, @ColumnNameError, 1;
+		DECLARE @ColumnError nvarchar(1024) = N'The column ' + @QuotedColumn + N' does not exist in ' + @QuotedName + N'.';
+		THROW 50000, @ColumnError, 1;
 	END
 	ELSE IF @Rows IS NOT NULL AND @Rows <= 0 BEGIN
 		;THROW 50000, N'The number of rows returned must be greater than 0.', 1;
 	END
 	ELSE BEGIN
-		DECLARE @SqlCommand nvarchar(max) = N'';
+		DECLARE @SqlCommand nvarchar(max);
 
 		SET @SqlCommand =
-			CAST(N'SELECT DISTINCT' AS nvarchar(128)) + CASE WHEN @Rows IS NULL THEN N'' ELSE N' TOP (' + CAST(@Rows AS nvarchar(128)) + N')' END + CHAR(13) + CHAR(10) +
+			CAST(N'SELECT DISTINCT' AS nvarchar(max)) + CASE WHEN @Rows IS NULL THEN N'' ELSE N' TOP (' + CAST(@Rows AS nvarchar(128)) + N')' END + CHAR(13) + CHAR(10) +
 			CHAR(9) + @QuotedColumn + N' AS [DistinctValues]' + CHAR(13) + CHAR(10) +
 			N'FROM' + CHAR(13) + CHAR(10) + 
 			CHAR(9) + @QuotedName + CHAR(13) + CHAR(10) +
