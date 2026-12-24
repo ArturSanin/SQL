@@ -71,7 +71,7 @@ BEGIN
 				CHAR(9) + CAST(N'SELECT ' AS nvarchar(max)) + CHAR(13) + CHAR(10) +
 				CHAR(9) + CHAR(9) + N'N''' + REPLACE([ac].[name], N'''', N'''''') + N''' AS [ColumnName],' + CHAR(13) + CHAR(10) +
 				CHAR(9) + CHAR(9) + CAST(COLUMNPROPERTY([ac].[object_id], [ac].[name], N'Ordinal') AS nvarchar(128)) + N' AS [OrdinalPosition],' + CHAR(13) + CHAR(10) +
-				CHAR(9) + CHAR(9) + N'(SELECT COUNT_BIG(DISTINCT ' + REPLACE(QUOTENAME([ac].[name]), N'''', N'''''') + N') FROM ' + @QuotedName + N') AS [DistinctCount]',
+				CHAR(9) + CHAR(9) + N'(SELECT COUNT_BIG(DISTINCT ' + QUOTENAME([ac].[name]) + N') FROM ' + @QuotedName + N') AS [DistinctCount]',
 				CHAR(13) + CHAR(10) +
 				CHAR(13) + CHAR(10) +
 				CHAR(9) + N'UNION ALL' + CHAR(13) + CHAR(10) +
@@ -81,6 +81,7 @@ BEGIN
 			CHAR(13) + CHAR(10) +
 			N'SELECT' + CHAR(13) + CHAR(10) +
 			CHAR(9) + N'[ColumnName],' + CHAR(13) + CHAR(10) +
+			CHAR(9) + N'[OrdinalPosition],' + CHAR(13) + CHAR(10) +
 			CHAR(9) + N'[DistinctCount]' + CHAR(13) + CHAR(10) +
 			N'FROM' + CHAR(13) + CHAR(10) + 
 			CHAR(9) + N'[cteDistinctCounts]' + CHAR(13) + CHAR(10) +
