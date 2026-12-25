@@ -63,11 +63,31 @@ WITH [cteColumnDataTypes] AS (
 				COLUMNPROPERTY([c].[object_id], [c].[name], N'ordinal') AS [OrdinalPosition],
 				[c].[collation_name] AS [CollationName],
 				[c].[is_nullable] AS [IsNullable],
+				[c].[is_rowguidcol] AS [IsRowguidcol],
+				[c].[is_identity] AS [IsIdentity],
 				[c].[is_computed] AS [IsComputed],
+				[c].[is_filestream] AS [IsFilestream],
+				[c].[is_replicated] AS [IsReplicated],
+				[c].[is_non_sql_subscribed] AS [IsNonSqlSubscribed],
+				[c].[is_merge_published] AS [IsMergePublished],
+				[c].[is_dts_replicated] AS [IsDTSReplicated],
+				[c].[is_xml_document] AS [IsXMLDocument],
+				[c].[xml_collection_id] AS [XMLCollectionId],
+				[c].[default_object_id] AS [DefaultObjectId],
+				[c].[rule_object_id] AS [RuleObjectId],
+				[c].[generated_always_type_desc] AS [GeneratedAlwaysType],
+				[c].[encryption_type_desc] AS [EncryptionType],
+				[c].[encryption_algorithm_name] AS [EncryptionAlgorithmName],
+				[c].[column_encryption_key_id] AS [ColumnEncryptionKeyId],
+				[c].[column_encryption_key_database_name] AS [ColumnEncryptionKeyDatabaseName],
+				[c].[is_sparse] AS [IsSparse],
+				[c].[is_column_set] AS [IsColumnSet],
 				[c].[is_hidden] AS [IsHidden],
 				[c].[is_masked] AS [IsMasked],
 				[c].[graph_type_desc] AS [GraphType],
-				[c].[is_filestream] AS [IsFilestream]
+				[c].[is_data_deletion_filter_column] AS [IsDataDeletionFilterColumn],
+				[c].[ledger_view_column_type_desc] AS [LedgerViewColumnType],
+				[c].[is_dropped_ledger_column] AS [IsDroppedLedgerColumn]
 			FROM
 				[sys].[columns] [c]
 			LEFT JOIN
@@ -148,7 +168,12 @@ WITH [cteColumnDataTypes] AS (
 						[ic].[index_id] = [kc].[unique_index_id]
 					AND
 						[ic].[key_ordinal] > 0
-				) AS [PrimaryKeyColumnCount]
+				) AS [PrimaryKeyColumnCount],
+				[kc].[is_published] AS [PrimaryKeyConstraintIsPublished],
+				[kc].[is_schema_published] AS [PrimaryKeyConstraintIsSchemaPublished],
+				[kc].[unique_index_id] AS [PrimaryKeyConstraintUniqueIndexId],
+				[kc].[is_system_named] AS [PrimaryKeyConstraintIsSystemNamed],
+				[kc].[is_enforced] AS [PrimaryKeyConstraintIsEnforced]
 			FROM
 				[sys].[key_constraints] [kc]
 			LEFT JOIN
@@ -198,7 +223,12 @@ WITH [cteColumnDataTypes] AS (
 						[ic].[index_id] = [kc].[unique_index_id]
 					AND
 						[ic].[key_ordinal] > 0
-				) AS [UniqueConstraintColumnCount]
+				) AS [UniqueConstraintColumnCount],
+				[kc].[is_published] AS [UniqueConstraintIsPublished],
+				[kc].[is_schema_published] AS [UniqueConstraintIsSchemaPublished],
+				[kc].[unique_index_id] AS [UniqueConstraintUniqueIndexId],
+				[kc].[is_system_named] AS [UniqueConstraintIsSystemNamed],
+				[kc].[is_enforced] AS [UniqueConstraintIsEnforced]
 			FROM
 				[sys].[key_constraints] [kc]
 			LEFT JOIN
@@ -223,7 +253,7 @@ WITH [cteColumnDataTypes] AS (
 				[ep].[value] [ForeignKeyConstraintDescription],
 				(
 					SELECT
-						COL_NAME([fkc].[parent_object_id], [fkc].[parent_column_id]) AS [ColumnName],
+						COL_NAME([fkc].[parent_object_id], [fkc].[parent_column_id]) AS [ConstraintColumnName],
 						[fkc].[constraint_column_id] AS [ConstraintColumnId]
 					FROM
 						[sys].[foreign_key_columns] [fkc]
@@ -245,13 +275,13 @@ WITH [cteColumnDataTypes] AS (
 					AND
 						[fkc].[parent_object_id] = [fk].[parent_object_id]
 				) AS [ForeignKeyColumnCount],
-				QUOTENAME(OBJECT_SCHEMA_NAME([fk].[referenced_object_id])) + N'.' + QUOTENAME(OBJECT_NAME([fk].[referenced_object_id])) AS [ReferencedObject],
+				QUOTENAME(OBJECT_SCHEMA_NAME([fk].[referenced_object_id])) + N'.' + QUOTENAME(OBJECT_NAME([fk].[referenced_object_id])) AS [ForeignKeyReferencedObject],
 				(
 					SELECT
-						COL_NAME([fkc].[referenced_object_id], [fkc].[referenced_column_id]) AS [ColumnName],
-						OBJECT_SCHEMA_NAME([fkc].[referenced_object_id]) AS [ObjectSchema],
-						OBJECT_NAME([fkc].[referenced_object_id]) AS [ObjectName],
-						QUOTENAME(OBJECT_SCHEMA_NAME([fk].[parent_object_id])) + N'.' + QUOTENAME(OBJECT_NAME([fk].[parent_object_id])) + N'.' + QUOTENAME(COL_NAME([fkc].[parent_object_id], [fkc].[parent_column_id])) AS [ReferencedByColumn]
+						COL_NAME([fkc].[referenced_object_id], [fkc].[referenced_column_id]) AS [ReferencedColumnName],
+						OBJECT_SCHEMA_NAME([fkc].[referenced_object_id]) AS [ReferencedObjectSchema],
+						OBJECT_NAME([fkc].[referenced_object_id]) AS [ReferencedObjectName],
+						QUOTENAME(OBJECT_SCHEMA_NAME([fk].[parent_object_id])) + N'.' + QUOTENAME(OBJECT_NAME([fk].[parent_object_id])) + N'.' + QUOTENAME(COL_NAME([fkc].[parent_object_id], [fkc].[parent_column_id])) AS [ReferencingColumnName]
 					FROM
 						[sys].[foreign_key_columns] [fkc]
 					WHERE
@@ -261,12 +291,16 @@ WITH [cteColumnDataTypes] AS (
 					ORDER BY
 						[fkc].[constraint_column_id] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [ReferencedColumns],
-				[fk].[is_disabled] AS [IsDisabled],
-				[fk].[is_not_trusted] AS [IsNotTrusted],
-				[fk].[delete_referential_action_desc] AS [DeleteReferentialAction],
-				[fk].[update_referential_action_desc] AS [UpdateReferentialAction],
-				[fk].[is_system_named] AS [IsSystemNamed]
+				) AS [ForeignKeyReferencedColumns],
+				[fk].[is_published] AS [ForeignKeyConstraintIsPublished],
+				[fk].[is_schema_published] AS [ForeignKeyConstraintIsSchemaPublished],
+				[fk].[key_index_id] AS [ForeignKeyConstraintKeyIndexId],
+				[fk].[is_disabled] AS [ForeignKeyConstraintIsDisabled],
+				[fk].[is_not_for_replication] AS [ForeignKeyConstraintIsNotForReplication],
+				[fk].[is_not_trusted] AS [ForeignKeyConstraintIsNotTrusted],
+				[fk].[delete_referential_action_desc] AS [ForeignKeyConstraintDeleteReferentialAction],
+				[fk].[update_referential_action_desc] AS [ForeignKeyConstraintUpdateReferentialAction],
+				[fk].[is_system_named] AS [ForeignKeyConstraintIsSystemNamed]
 			FROM
 				[sys].[foreign_keys] [fk]
 			LEFT JOIN
@@ -292,10 +326,13 @@ WITH [cteColumnDataTypes] AS (
 				[ep].[value] [CheckConstraintDescription],
 				COL_NAME([cc].[parent_object_id], [cc].[parent_column_id]) AS [CheckConstraintOnColumn],
 				[cc].[definition] AS [CheckConstraintDefinition],
-				[cc].[uses_database_collation] AS [UsesDatabaseCollation],
-				[cc].[is_disabled] AS [IsDisabled],
-				[cc].[is_not_trusted] AS [IsNotTrusted],
-				[cc].[is_system_named] AS [IsSystemNamed]
+				[cc].[is_published] AS [CheckConstraintIsPublished],
+				[cc].[is_schema_published] AS [CheckConstraintIsSchemaPublished],
+				[cc].[is_disabled] AS [CheckConstraintIsDisabled],
+				[cc].[is_not_for_replication] AS [CheckConstraintIsNotForReplication],
+				[cc].[is_not_trusted] AS [CheckConstraintIsNotTrusted],
+				[cc].[uses_database_collation] AS [CheckConstraintUsesDatabaseCollation],
+				[cc].[is_system_named] AS [CheckConstraintIsSystemNamed]
 			FROM
 				[sys].[check_constraints] [cc]
 			LEFT JOIN
@@ -320,7 +357,9 @@ WITH [cteColumnDataTypes] AS (
 				[ep].[value] AS [DefaultConstraintDescription],
 				COL_NAME([dc].[parent_object_id], [dc].[parent_column_id]) AS [DefaultConstraintOnColumn],
 				[dc].[definition] AS [DefaultConstraintDefinition],
-				[dc].[is_system_named] AS [IsSystemNamed]
+				[dc].[is_published] AS [DefaultConstraintIsPublished],
+				[dc].[is_schema_published] AS [DefaultConstraintIsSchemaPublished],
+				[dc].[is_system_named] AS [DefaultConstraintIsSystemNamed]
 			FROM
 				[sys].[default_constraints] [dc]
 			LEFT JOIN
@@ -341,9 +380,9 @@ WITH [cteColumnDataTypes] AS (
 		[t].[object_id] AS [ObjectId],
 		(
 			SELECT
-				[i].[name] AS [IndexName],
-				[i].[index_id] AS [IndexId],
-				[ep].[value] AS [IndexDescription],
+				[i].[name] AS [ClusteredIndexName],
+				[i].[index_id] AS [ClusteredIndexIndexId],
+				[ep].[value] AS [ClusteredIndexDescription],
 				(
 					SELECT
 						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
@@ -359,13 +398,25 @@ WITH [cteColumnDataTypes] AS (
 					ORDER BY
 						[ic].[key_ordinal] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IndexColumns],
-				[i].[is_unique] AS [IsUnique],
-				[i].[is_unique_constraint] AS [IsUniqueConstraint],
-				[i].[is_primary_key] AS [IsPrimaryKey],
-				[i].[is_disabled] AS [IsDisabled],
-				[i].[has_filter] AS [HasFilter],
-				[i].[filter_definition] AS [FilterDefinition]
+				) AS [ClusteredIndexColumns],
+				[i].[is_unique] AS [ClusteredIndexIsUnique],
+				[i].[is_unique_constraint] AS [ClusteredIndexIsUniqueConstraint],
+				[i].[is_primary_key] AS [ClusteredIndexIsPrimaryKey],
+				[i].[is_disabled] AS [ClusteredIndexIsDisabled],
+				[i].[has_filter] AS [ClusteredIndexHasFilter],
+				[i].[filter_definition] AS [ClusteredIndexFilterDefinition],
+				[i].[data_space_id] AS [ClusteredIndexDataSpaceId],
+				[i].[ignore_dup_key] AS [ClusteredIndexIgnoreDupKey],
+				[i].[fill_factor] AS [ClusteredIndexFillFactor],
+				[i].[is_padded] AS [ClusteredIndexIsPadded],
+				[i].[is_hypothetical] AS [ClusteredIndexIsHypothetical],
+				[i].[is_ignored_in_optimization] AS [ClusteredIndexIsIgnoredInOptimization],
+				[i].[allow_row_locks] AS [ClusteredIndexAllowRowLocks],
+				[i].[allow_page_locks] AS [ClusteredIndexAllowPageLocks],
+				[i].[compression_delay] AS [ClusteredIndexCompressionDelay],
+				[i].[suppress_dup_key_messages] AS [ClusteredIndexSuppressDupKeyMessages],
+				[i].[auto_created] AS [ClusteredIndexAutoCreated],
+				[i].[optimize_for_sequential_key] AS [ClusteredIndexOptimizeForSequentialKey]
 			FROM
 				[sys].[indexes] [i]
 			LEFT JOIN
@@ -380,9 +431,9 @@ WITH [cteColumnDataTypes] AS (
 		) AS [ClusteredIndexes],
 		(
 			SELECT
-				[i].[name] AS [IndexName],
-				[i].[index_id] AS [IndexId],
-				[ep].[value] AS [IndexDescription],
+				[i].[name] AS [NonclusteredIndexName],
+				[i].[index_id] AS [NonclusteredIndexIndexId],
+				[ep].[value] AS [NonclusteredIndexDescription],
 				(
 					SELECT
 						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
@@ -398,7 +449,7 @@ WITH [cteColumnDataTypes] AS (
 					ORDER BY
 						[ic].[key_ordinal] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IndexColumns],
+				) AS [NonclusteredIndexColumns],
 				(
 					SELECT
 						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
@@ -416,13 +467,25 @@ WITH [cteColumnDataTypes] AS (
 					ORDER BY
 						[ic].[index_column_id]
 					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IncludedColumns],
-				[i].[is_unique] AS [IsUnique],
-				[i].[is_unique_constraint] AS [IsUniqueConstraint],
-				[i].[is_primary_key] AS [IsPrimaryKey],
-				[i].[is_disabled] AS [IsDisabled],
-				[i].[has_filter] AS [HasFilter],
-				[i].[filter_definition] AS [FilterDefinition]
+				) AS [NonclusteredIndexIncludedColumns],
+				[i].[is_unique] AS [NonclusteredIndexIsUnique],
+				[i].[is_unique_constraint] AS [NonclusteredIndexIsUniqueConstraint],
+				[i].[is_primary_key] AS [NonclusteredIndexIsPrimaryKey],
+				[i].[is_disabled] AS [NonclusteredIndexIsDisabled],
+				[i].[has_filter] AS [NonclusteredIndexHasFilter],
+				[i].[filter_definition] AS [NonclusteredIndexFilterDefinition],
+				[i].[data_space_id] AS [NonclusteredIndexDataSpaceId],
+				[i].[ignore_dup_key] AS [NonclusteredIndexIgnoreDupKey],
+				[i].[fill_factor] AS [NonclusteredIndexFillFactor],
+				[i].[is_padded] AS [NonclusteredIndexIsPadded],
+				[i].[is_hypothetical] AS [NonclusteredIndexIsHypothetical],
+				[i].[is_ignored_in_optimization] AS [NonclusteredIndexIsIgnoredInOptimization],
+				[i].[allow_row_locks] AS [NonclusteredIndexAllowRowLocks],
+				[i].[allow_page_locks] AS [NonclusteredIndexAllowPageLocks],
+				[i].[compression_delay] AS [NonclusteredIndexCompressionDelay],
+				[i].[suppress_dup_key_messages] AS [NonclusteredIndexSuppressDupKeyMessages],
+				[i].[auto_created] AS [NonclusteredIndexAutoCreated],
+				[i].[optimize_for_sequential_key] AS [NonclusteredIndexOptimizeForSequentialKey]
 			FROM
 				[sys].[indexes] [i]
 			LEFT JOIN
@@ -437,9 +500,9 @@ WITH [cteColumnDataTypes] AS (
 		) AS [NonclusteredIndexes],
 		(
 			SELECT
-				[xi].[name] AS [IndexName],
-				[xi].[index_id] AS [IndexId],
-				[ep].[value] AS [IndexDescription],
+				[xi].[name] AS [XMLIndexName],
+				[xi].[index_id] AS [XMLIndexIndexId],
+				[ep].[value] AS [XMLIndexDescription],
 				(
 					SELECT
 						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
@@ -455,16 +518,26 @@ WITH [cteColumnDataTypes] AS (
 					ORDER BY
 						[ic].[column_id] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IndexColumns],
+				) AS [XMLIndexColumns],
 				[xi].[xml_index_type_description] AS [XMLIndexTypeDescription],
-				[xi].[secondary_type_desc] AS [SecondaryTypeDesc],
-				[xi].[using_xml_index_id] AS [UsingXMLIndexId],
-				[xi].[is_unique] AS [IsUnique],
-				[xi].[is_unique_constraint] AS [IsUniqueConstraint],
-				[xi].[is_primary_key] AS [IsPrimaryKey],
-				[xi].[is_disabled] AS [IsDisabled],
-				[xi].[has_filter] AS [HasFilter],
-				[xi].[filter_definition] AS [FilterDefinition]
+				[xi].[secondary_type_desc] AS [XMLIndexSecondaryType],
+				[xi].[using_xml_index_id] AS [XMLIndexUsingXMLIndexId],
+				[xi].[path_id] AS [XMLIndexPathId],
+				[xi].[is_unique] AS [XMLIndexIsUnique],
+				[xi].[is_unique_constraint] AS [XMLIndexIsUniqueConstraint],
+				[xi].[is_primary_key] AS [XMLIndexIsPrimaryKey],
+				[xi].[is_disabled] AS [XMLIndexIsDisabled],
+				[xi].[has_filter] AS [XMLIndexHasFilter],
+				[xi].[filter_definition] AS [XMLIndexFilterDefinition],
+				[xi].[data_space_id] AS [XMLIndexDataSpaceId],
+				[xi].[ignore_dup_key] AS [XMLIndexIgnoreDupKey],
+				[xi].[fill_factor] AS [XMLIndexFillFactor],
+				[xi].[is_padded] AS [XMLIndexIsPadded],
+				[xi].[is_hypothetical] AS [XMLIndexIsHypothetical],
+				[xi].[is_ignored_in_optimization] AS [XMLIndexIsIgnoredInOptimization],
+				[xi].[allow_row_locks] AS [XMLIndexAllowRowLocks],
+				[xi].[allow_page_locks] AS [XMLIndexAllowPageLocks],
+				[xi].[auto_created] AS [XMLIndexAutoCreated]
 			FROM
 				[sys].[xml_indexes] [xi]
 			LEFT JOIN
@@ -479,9 +552,10 @@ WITH [cteColumnDataTypes] AS (
 		) AS [XMLIndexes],
 		(
 			SELECT
-				[i].[name] AS [IndexName],
-				[i].[index_id] AS [IndexId],
-				[ep].[value] AS [IndexDescription],
+				[si].[name] AS [SpatialIndexName],
+				[si].[index_id] AS [SpatialIndexIndexId],
+				[ep].[value] AS [SpatialIndexDescription],
+				[si].[spatial_index_type_desc] AS [SpatialIndexType],
 				(
 					SELECT
 						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
@@ -489,36 +563,65 @@ WITH [cteColumnDataTypes] AS (
 					FROM
 						[sys].[index_columns] [ic]
 					WHERE
-						[ic].[object_id] = [i].[object_id]
+						[ic].[object_id] = [si].[object_id]
 					AND
-						[ic].[index_id] = [i].[index_id]
+						[ic].[index_id] = [si].[index_id]
 					ORDER BY
 						[ic].[index_column_id] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IndexColumns],
-				[i].[is_unique] AS [IsUnique],
-				[i].[is_unique_constraint] AS [IsUniqueConstraint],
-				[i].[is_primary_key] AS [IsPrimaryKey],
-				[i].[is_disabled] AS [IsDisabled],
-				[i].[has_filter] AS [HasFilter],
-				[i].[filter_definition] AS [FilterDefinition]
+				) AS [SpatialIndexColumns],
+				[si].[tessellation_scheme] AS [SpatialIndexTessellationScheme],
+				(
+					SELECT
+						[sit].[bounding_box_xmin] AS [BoundingBoxXMin],
+						[sit].[bounding_box_ymin] AS [BoundingBoxYMin],
+						[sit].[bounding_box_xmax] AS [BoundingBoxXMax],
+						[sit].[bounding_box_ymax] AS [BoundingBoxYMax],
+						[sit].[level_1_grid_desc] AS [Level1Grid],
+						[sit].[level_2_grid_desc] AS [Level2Grid],
+						[sit].[level_3_grid_desc] AS [Level3Grid],
+						[sit].[level_4_grid_desc] AS [Level4Grid],
+						[sit].[cells_per_object] AS [CellsPerObject]
+					FROM
+						[sys].[spatial_index_tessellations] [sit]
+					WHERE
+						[sit].[object_id] = [si].[object_id]
+					AND
+						[sit].[index_id] = [si].[index_id]
+					FOR JSON PATH, INCLUDE_NULL_VALUES
+				) AS [SpatialIndexTessellation],
+				[si].[is_unique] AS [SpatialIndexIsUnique],
+				[si].[is_unique_constraint] AS [SpatialIndexIsUniqueConstraint],
+				[si].[is_primary_key] AS [SpatialIndexIsPrimaryKey],
+				[si].[is_disabled] AS [SpatialIndexIsDisabled],
+				[si].[has_filter] AS [SpatialIndexHasFilter],
+				[si].[filter_definition] AS [SpatialIndexFilterDefinition],
+				[si].[data_space_id] AS [SpatialIndexDataSpaceId],
+				[si].[ignore_dup_key] AS [SpatialIndexIgnoreDupKey],
+				[si].[fill_factor] AS [SpatialIndexFillFactor],
+				[si].[is_padded] AS [SpatialIndexIsPadded],
+				[si].[is_hypothetical] AS [SpatialIndexIsHypothetical],
+				[si].[is_ignored_in_optimization] AS [SpatialIndexIsIgnoredInOptimization],
+				[si].[allow_row_locks] AS [SpatialIndexAllowRowLocks],
+				[si].[allow_page_locks] AS [SpatialIndexAllowPageLocks],
+				[si].[auto_created] AS [SpatialIndexAutoCreated]
 			FROM
-				[sys].[indexes] [i]
+				[sys].[spatial_indexes] [si]
 			LEFT JOIN
-				[sys].[extended_properties] [ep] ON [ep].[class] = 7 AND [ep].[name] = N'MS_Description' AND [i].[object_id] = [ep].[major_id] AND [i].[index_id] = [ep].[minor_id]
+				[sys].[extended_properties] [ep] ON [ep].[class] = 7 AND [ep].[name] = N'MS_Description' AND [si].[object_id] = [ep].[major_id] AND [si].[index_id] = [ep].[minor_id]
 			WHERE
-				[i].[object_id] = [t].[object_id]
+				[si].[object_id] = [t].[object_id]
 			AND
-				[i].[type_desc] = N'SPATIAL'
+				[si].[type_desc] = N'SPATIAL'
 			ORDER BY
-				[i].[index_id] ASC
+				[si].[index_id] ASC
 			FOR JSON PATH, INCLUDE_NULL_VALUES
 		) AS [SpatialIndexes],
 		(
 			SELECT
-				[i].[name] AS [IndexName],
-				[i].[index_id] AS [IndexId],
-				[ep].[value] AS [IndexDescription],
+				[i].[name] AS [ClusteredColumnstoreIndexName],
+				[i].[index_id] AS [ClusteredColumnstoreIndexIndexId],
+				[ep].[value] AS [ClusteredColumnstoreIndexDescription],
 				(
 					SELECT
 						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
@@ -532,13 +635,25 @@ WITH [cteColumnDataTypes] AS (
 					ORDER BY
 						[ic].[index_column_id] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IndexColumns],
-				[i].[is_unique] AS [IsUnique],
-				[i].[is_unique_constraint] AS [IsUniqueConstraint],
-				[i].[is_primary_key] AS [IsPrimaryKey],
-				[i].[is_disabled] AS [IsDisabled],
-				[i].[has_filter] AS [HasFilter],
-				[i].[filter_definition] AS [FilterDefinition]
+				) AS [ClusteredColumnstoreIndexColumns],
+				[i].[is_unique] AS [ClusteredColumnstoreIndexIsUnique],
+				[i].[is_unique_constraint] AS [ClusteredColumnstoreIndexIsUniqueConstraint],
+				[i].[is_primary_key] AS [ClusteredColumnstoreIndexIsPrimaryKey],
+				[i].[is_disabled] AS [ClusteredColumnstoreIndexIsDisabled],
+				[i].[has_filter] AS [ClusteredColumnstoreIndexHasFilter],
+				[i].[filter_definition] AS [ClusteredColumnstoreIndexFilterDefinition],
+				[i].[data_space_id] AS [ClusteredColumnstoreIndexDataSpaceId],
+				[i].[ignore_dup_key] AS [ClusteredColumnstoreIndexIgnoreDupKey],
+				[i].[fill_factor] AS [ClusteredColumnstoreIndexFillFactor],
+				[i].[is_padded] AS [ClusteredColumnstoreIndexIsPadded],
+				[i].[is_hypothetical] AS [ClusteredColumnstoreIndexIsHypothetical],
+				[i].[is_ignored_in_optimization] AS [ClusteredColumnstoreIndexIsIgnoredInOptimization],
+				[i].[allow_row_locks] AS [ClusteredColumnstoreIndexAllowRowLocks],
+				[i].[allow_page_locks] AS [ClusteredColumnstoreIndexAllowPageLocks],
+				[i].[compression_delay] AS [ClusteredColumnstoreIndexCompressionDelay],
+				[i].[suppress_dup_key_messages] AS [ClusteredColumnstoreIndexSuppressDupKeyMessages],
+				[i].[auto_created] AS [ClusteredColumnstoreIndexAutoCreated],
+				[i].[optimize_for_sequential_key] AS [ClusteredColumnstoreIndexOptimizeForSequentialKey]
 			FROM
 				[sys].[indexes] [i]
 			LEFT JOIN
@@ -553,9 +668,9 @@ WITH [cteColumnDataTypes] AS (
 		) AS [ClusteredColumnstoreIndexes],
 		(
 			SELECT
-				[i].[name] AS [IndexName],
-				[i].[index_id] AS [IndexId],
-				[ep].[value] AS [IndexDescription],
+				[i].[name] AS [NonclusteredColumnstoreIndexName],
+				[i].[index_id] AS [NonclusteredColumnstoreIndexIndexId],
+				[ep].[value] AS [NonclusteredColumnstoreIndexDescription],
 				(
 					SELECT
 						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
@@ -569,13 +684,22 @@ WITH [cteColumnDataTypes] AS (
 					ORDER BY
 						[ic].[index_column_id] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IndexColumns],
-				[i].[is_unique] AS [IsUnique],
-				[i].[is_unique_constraint] AS [IsUniqueConstraint],
-				[i].[is_primary_key] AS [IsPrimaryKey],
-				[i].[is_disabled] AS [IsDisabled],
-				[i].[has_filter] AS [HasFilter],
-				[i].[filter_definition] AS [FilterDefinition]
+				) AS [NonclusteredColumnstoreIndexColumns],
+				[i].[is_disabled] AS [NonclusteredColumnstoreIndexIsDisabled],
+				[i].[has_filter] AS [NonclusteredColumnstoreIndexHasFilter],
+				[i].[filter_definition] AS [NonclusteredColumnstoreIndexFilterDefinition],
+				[i].[data_space_id] AS [NonclusteredColumnstoreIndexDataSpaceId],
+				[i].[ignore_dup_key] AS [NonclusteredColumnstoreIndexIgnoreDupKey],
+				[i].[fill_factor] AS [NonclusteredColumnstoreIndexFillFactor],
+				[i].[is_padded] AS [NonclusteredColumnstoreIndexIsPadded],
+				[i].[is_hypothetical] AS [NonclusteredColumnstoreIndexIsHypothetical],
+				[i].[is_ignored_in_optimization] AS [NonclusteredColumnstoreIndexIsIgnoredInOptimization],
+				[i].[allow_row_locks] AS [NonclusteredColumnstoreIndexAllowRowLocks],
+				[i].[allow_page_locks] AS [NonclusteredColumnstoreIndexAllowPageLocks],
+				[i].[compression_delay] AS [NonclusteredColumnstoreIndexCompressionDelay],
+				[i].[suppress_dup_key_messages] AS [NonclusteredColumnstoreIndexSuppressDupKeyMessages],
+				[i].[auto_created] AS [NonclusteredColumnstoreIndexAutoCreated],
+				[i].[optimize_for_sequential_key] AS [NonclusteredColumnstoreIndexOptimizeForSequentialKey]
 			FROM
 				[sys].[indexes] [i]
 			LEFT JOIN
@@ -590,9 +714,9 @@ WITH [cteColumnDataTypes] AS (
 		) AS [NonclusteredColumnstoreIndexes],
 		(
 			SELECT
-				[i].[name] AS [IndexName],
-				[i].[index_id] AS [IndexId],
-				[ep].[value] AS [IndexDescription],
+				[i].[name] AS [NonclusteredHashIndexName],
+				[i].[index_id] AS [NonclusteredHashIndexIndexId],
+				[ep].[value] AS [NonclusteredHashIndexDescription],
 				(
 					SELECT
 						COL_NAME([ic].[object_id], [ic].[column_id]) AS [ColumnName],
@@ -608,14 +732,26 @@ WITH [cteColumnDataTypes] AS (
 					ORDER BY
 						[ic].[key_ordinal] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [IndexColumns],
-				[i].[is_unique] AS [IsUnique],
-				[i].[is_unique_constraint] AS [IsUniqueConstraint],
-				[i].[is_primary_key] AS [IsPrimaryKey],
-				[i].[is_disabled] AS [IsDisabled],
-				[i].[has_filter] AS [HasFilter],
-				[i].[filter_definition] AS [FilterDefinition],
-				[hi].[bucket_count] AS [BucketCount]
+				) AS [NonclusteredHashIndexColumns],
+				[i].[is_unique] AS [NonclusteredHashIndexIsUnique],
+				[i].[is_unique_constraint] AS [NonclusteredHashIndexIsUniqueConstraint],
+				[i].[is_primary_key] AS [NonclusteredHashIndexIsPrimaryKey],
+				[i].[is_disabled] AS [NonclusteredHashIndexIsDisabled],
+				[i].[has_filter] AS [NonclusteredHashIndexHasFilter],
+				[i].[filter_definition] AS [NonclusteredHashIndexFilterDefinition],
+				[hi].[bucket_count] AS [NonclusteredHashIndexBucketCount],
+				[i].[data_space_id] AS [NonclusteredHashIndexDataSpaceId],
+				[i].[ignore_dup_key] AS [NonclusteredHashIndexIgnoreDupKey],
+				[i].[fill_factor] AS [NonclusteredHashIndexFillFactor],
+				[i].[is_padded] AS [NonclusteredHashIndexIsPadded],
+				[i].[is_hypothetical] AS [NonclusteredHashIndexIsHypothetical],
+				[i].[is_ignored_in_optimization] AS [NonclusteredHashIndexIsIgnoredInOptimization],
+				[i].[allow_row_locks] AS [NonclusteredHashIndexAllowRowLocks],
+				[i].[allow_page_locks] AS [NonclusteredHashIndexAllowPageLocks],
+				[i].[compression_delay] AS [NonclusteredHashIndexCompressionDelay],
+				[i].[suppress_dup_key_messages] AS [NonclusteredHashIndexSuppressDupKeyMessages],
+				[i].[auto_created] AS [NonclusteredHashIndexAutoCreated],
+				[i].[optimize_for_sequential_key] AS [NonclusteredHashIndexOptimizeForSequentialKey]
 			FROM
 				[sys].[indexes] [i]
 			LEFT JOIN
@@ -629,7 +765,87 @@ WITH [cteColumnDataTypes] AS (
 			ORDER BY
 				[i].[index_id] ASC
 			FOR JSON PATH, INCLUDE_NULL_VALUES
-		) AS [NonclusteredHashIndexes]
+		) AS [NonclusteredHashIndexes],
+		(
+			SELECT
+				[fi].[unique_index_id] AS [FulltextIndexUniqueIndexId],
+				(
+					SELECT
+						[fc].[name] AS [FulltextCatalogName],
+						[fc].[is_default] AS [FulltextCatalogIsDefault],
+						[fc].[is_accent_sensitivity_on] AS [FulltextCatalogIsAccentSensitivityOn],
+						[fc].[is_importing] AS [FulltextCatalogIsImporting]
+					FROM
+						[sys].[fulltext_catalogs] [fc]
+					WHERE
+						[fc].[fulltext_catalog_id] = [fi].[fulltext_catalog_id] 
+					FOR JSON PATH, INCLUDE_NULL_VALUES
+				) AS [FulltextIndexCatalog],
+				(
+					SELECT
+						COL_NAME([fic].[object_id], [fic].[column_id]) AS [ColumnName],
+						COL_NAME([fic].[object_id], [fic].[type_column_id]) AS [TypeColumnName],
+						[fl].[name] AS [LanguageName],
+						[fic].[statistical_semantics] AS [StatisticalSemantics]
+					FROM
+						[sys].[fulltext_index_columns] [fic]
+					LEFT JOIN
+						[sys].[fulltext_languages] [fl] ON [fic].[language_id] = [fl].[lcid]
+					WHERE
+						[fic].[object_id] = [fi].[object_id]
+					ORDER BY
+						COLUMNPROPERTY([fic].[object_id], COL_NAME([fic].[object_id], [fic].[column_id]), N'ordinal') ASC
+					FOR JSON PATH, INCLUDE_NULL_VALUES
+				) AS [FulltextIndexColumns],
+				(
+					SELECT
+						OBJECT_NAME([fif].[fragment_object_id]) AS [FulltextIndexFragmentName],
+						[fif].[fragment_object_id] AS [FulltextIndexFragmentObjectId],
+						[fif].[fragment_id] AS [FulltextIndexFragmentId],
+						[fif].[timestamp] AS [FulltextIndexFragmentTimestamp],
+						[fif].[status] AS [FulltextIndexFragmentStatus],
+						[fif].[data_size] AS [FulltextIndexFragmentDataSize],
+						[fif].[row_count] AS [FulltextIndexFragmentRowCount]
+					FROM
+						[sys].[fulltext_index_fragments] [fif]
+					WHERE
+						[fif].[table_id] = [fi].[object_id]
+					ORDER BY
+						[fif].[fragment_id] ASC
+					FOR JSON PATH, INCLUDE_NULL_VALUES
+				) AS [FulltextIndexFragments],
+				[fi].[is_enabled] AS [FulltextIndexIsEnabled],
+				[fi].[change_tracking_state_desc] AS [FulltextIndexChangeTrackingState],
+				[fi].[has_crawl_completed] AS [FulltextIndexHasCrawlCompleted],
+				[fi].[crawl_type_desc] AS [FulltextIndexCrawlType],
+				[fi].[crawl_start_date] AS [FulltextIndexCrawlStartDate],
+				[fi].[crawl_end_date] AS [FulltextIndexCrawlEndDate],
+				[fi].[incremental_timestamp] AS [FulltextIndexIncrementalTimestamp],
+				[fs].[name] AS [FulltextIndexStoplistName],
+				(
+					SELECT
+						[fstp].[stopword] AS [Stopword],
+						[fstp].[language] AS [Language]
+					FROM
+						[sys].[fulltext_stopwords] [fstp]
+					WHERE
+						[fstp].[stoplist_id] = [fi].[stoplist_id]
+					ORDER BY
+						[fstp].[stopword] ASC
+					FOR JSON PATH, INCLUDE_NULL_VALUES
+				) AS [FulltextIndexStoplistWords],
+				[rspl].[name] AS [FulltextIndexPropertyListName],
+				[fi].[data_space_id] AS [FulltextIndexDataSpaceId]
+			FROM
+				[sys].[fulltext_indexes] [fi]
+			LEFT JOIN
+				[sys].[fulltext_stoplists] [fs] ON [fi].[stoplist_id] = [fs].[stoplist_id]
+			LEFT JOIN
+				[sys].[registered_search_property_lists] [rspl] ON [fi].[property_list_id] = [rspl].[property_list_id]
+			WHERE
+				[fi].[object_id] = [t].[object_id]
+			FOR JSON PATH, INCLUDE_NULL_VALUES
+		) AS [FulltextIndexes]
 	FROM
 		[sys].[tables] [t]
 ),
@@ -641,10 +857,27 @@ WITH [cteColumnDataTypes] AS (
 		(
 			SELECT
 				[trg].[name] AS [TriggerName],
-				[trg].[object_id] AS [ObjectId],
-				[ep].[value] AS [Description],
-				[trg].[type_desc] AS [Type],
-				[trg].[is_disabled] AS [IsDisabled]
+				[trg].[object_id] AS [TriggerObjectId],
+				OBJECT_DEFINITION([trg].[object_id]) AS [TriggerDefinition],
+				[ep].[value] AS [TriggerDescription],
+				[trg].[type_desc] AS [TriggerType],
+				[trg].[parent_class_desc] AS [TriggerParentClass],
+				[trg].[is_disabled] AS [TriggerIsDisabled],
+				[trg].[is_not_for_replication] AS [TriggerIsNotForReplication],
+				[trg].[is_instead_of_trigger] AS [TriggerIsInsteadOfTrigger],
+				(
+					SELECT
+						[trge].[type_desc] AS [EventType],
+						[trge].[is_first] AS [IsFirst],
+						[trge].[is_last] AS [IsLast],
+						[trge].[event_group_type_desc] AS [EventGroupType],
+						[trge].[is_trigger_event] AS [IsTriggerEvent]
+					FROM
+						[sys].[trigger_events] [trge]
+					WHERE
+						[trge].[object_id] = [trg].[object_id]
+					FOR JSON PATH, INCLUDE_NULL_VALUES
+				) AS [TriggerEvents]
 			FROM
 				[sys].[triggers] [trg]
 			LEFT JOIN
@@ -696,14 +929,17 @@ WITH [cteColumnDataTypes] AS (
 					ORDER BY 
 						[stc].[stats_column_id] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
-				) AS [Columns],
-				[st].[auto_created] AS [AutoCreated],
-				[st].[user_created] AS [UserCreated],
-				[st].[no_recompute] AS [NoRecompute],
-				[st].[has_filter] AS [HasFilter],
-				[st].[filter_definition] AS [FilterDefinition],
-				[st].[is_temporary] AS [IsTemporary],
-				[st].[is_incremental] AS [IsIncremental]
+				) AS [StatisticColumns],
+				[st].[auto_created] AS [StatisticAutoCreated],
+				[st].[user_created] AS [StatisticUserCreated],
+				[st].[no_recompute] AS [StatisticNoRecompute],
+				[st].[has_filter] AS [StatisticHasFilter],
+				[st].[filter_definition] AS [StatisticFilterDefinition],
+				[st].[is_temporary] AS [StatisticIsTemporary],
+				[st].[is_incremental] AS [StatisticIsIncremental],
+				[st].[has_persisted_sample] AS [StatisticHasPersistedSample],
+				[st].[stats_generation_method_desc] AS [StatisticGenerationMethod],
+				[st].[auto_drop] AS [StatisticAutoDrop]
 			FROM
 				[sys].[stats] [st]
 			WHERE
@@ -806,7 +1042,32 @@ WITH [cteColumnDataTypes] AS (
 				[dp].[state] ASC, 
 				PermissionName ASC
 			FOR JSON PATH, INCLUDE_NULL_VALUES
-		) AS [Permissions]
+		) AS [TablePermissions],
+		(
+			SELECT
+				[grantor].[name] AS [GrantorName],
+				[dp].[state_desc] AS [StateDesc],
+				[dp].[permission_name] AS [PermissionName],
+				[grantee].[name] AS [GranteeName],
+				COL_NAME([dp].[major_id], [dp].[minor_id]) AS [ColumnName]
+			FROM
+				[sys].[database_permissions] [dp]
+			LEFT JOIN
+				[sys].[database_principals] [grantor] ON [dp].[grantor_principal_id] = [grantor].[principal_id]
+			LEFT JOIN 
+				[sys].[database_principals] [grantee] ON [dp].[grantee_principal_id] = [grantee].[principal_id]
+			WHERE
+				[dp].[major_id] = [t].[object_id]
+			AND
+				[dp].[class] = 1
+			AND
+				[dp].[minor_id] > 0
+			ORDER BY 
+				[GranteeName] ASC, 
+				[dp].[state] ASC, 
+				PermissionName ASC
+			FOR JSON PATH, INCLUDE_NULL_VALUES
+		) AS [ColumnPermissions]
 	FROM
 		[sys].[tables] [t]
 ),
@@ -859,8 +1120,12 @@ WITH [cteColumnDataTypes] AS (
 						[OrdinalPosition] ASC
 					FOR JSON PATH, INCLUDE_NULL_VALUES
 				) AS [InternalTableColumns],
-				[it].[internal_type_desc] AS [InternalType],
-				[it].[parent_minor_id] AS [ParentMinorId]
+				[it].[is_published] AS [InternalTableIsPublished],
+				[it].[is_schema_published] AS [InternalTableIsSchemaPublished],
+				[it].[internal_type_desc] AS [InternalTableType],
+				[it].[parent_minor_id] AS [InternalTableParentMinorId],
+				[it].[lob_data_space_id] AS [InternalTableLOBDataSpaceId],
+				[it].[filestream_data_space_id] AS [InternalTableFilestreamDataSpaceId]
 			FROM
 				[sys].[internal_tables] [it]
 			WHERE
@@ -873,13 +1138,13 @@ WITH [cteColumnDataTypes] AS (
 		[sys].[tables] [t]
 ),
 
-/* ========== File Table Metadata ========== */
+/* ========== Filetable Metadata ========== */
 [cteFileTableMetadata] AS (
 	SELECT
 		[f].[object_id] AS [ObjectId],
-		[f].[is_enabled] AS [IsEnabled],
-		[f].[directory_name] AS [DirectoryName],
-		[f].[filename_collation_name] AS [FilenameCollation],
+		[f].[is_enabled] AS [FiletableIsEnabled],
+		[f].[directory_name] AS [FiletableDirectoryName],
+		[f].[filename_collation_name] AS [FiletableFilenameCollation],
 		(
 			SELECT
 				OBJECT_NAME([fsdo].[object_id]) AS [ObjectName],
@@ -996,7 +1261,12 @@ WITH [cteColumnDataTypes] AS (
 				[lth].[ledger_view_name] AS [LedgerViewName], -- Included, because view name could change.
 				[lth].[operation_type_desc] AS [OperationType],
 				[lth].[transaction_id] AS [TransactionId],
-				[lth].[sequence_number] AS [SequenceNumber]
+				[lth].[sequence_number] AS [SequenceNumber],
+				[dlt].[block_id] AS [BlockId],
+				[dlt].[transaction_ordinal] AS [TransactionOrdinal],
+				[dlt].[commit_time] AS [CommitTime],
+				[dlt].[principal_name] AS [PrincipalName],
+				[dlt].[table_hashes] AS [TableHashes]
 			FROM 
 				[sys].[ledger_table_history] [lth]
 			LEFT JOIN
@@ -1030,12 +1300,42 @@ WITH [cteColumnDataTypes] AS (
 		) AS [LedgerColumnHistory]
 	FROM
 		[sys].[tables] [t]
+),
+
+/* ========== Security Predicates ========== */
+[cteSecurityPredicates] AS (
+	SELECT
+		[t].[object_id] AS [ObjectId],
+		(
+			SELECT
+				[sp].[name] AS [SecurityPolicyName],
+				[sp].[object_id] AS [SecurityPolicyObjectId],
+				[spre].[security_predicate_id] AS [SecurityPredicateId],
+				[spre].[predicate_definition] AS [SecurityPredicateDefinition],
+				[spre].[predicate_type_desc] AS [SecurityPredicateType],
+				[spre].[operation_desc] AS [SecurityPredicateOperation],
+				[sp].[is_enabled] AS [SecurityPolicyIsEnabled],
+				[sp].[is_not_for_replication] AS [SecurityPolicyIsNotForReplication],
+				[sp].[uses_database_collation] AS [SecurityPolicyUsesDatabaseCollation],
+				[sp].[is_schema_bound] AS [SecurityPolicyIsSchemaBound]
+			FROM
+				[sys].[security_predicates] [spre]
+			LEFT JOIN
+				[sys].[security_policies] [sp] ON [spre].[object_id] = [sp].[object_id]
+			WHERE
+				[spre].[target_object_id] = [t].[object_id]
+			ORDER BY
+				[spre].[security_predicate_id] ASC
+			FOR JSON PATH, INCLUDE_NULL_VALUES
+		) AS [SecurityPredicates]
+	FROM
+		[sys].[tables] [t]
 )
 
 SELECT
 	[t].[name] AS [TableName], 
 	[t].[object_id] AS [ObjectId],
-	SCHEMA_NAME([t].[schema_id]) AS [SchemaName], 
+	[s].[name] AS [SchemaName], 
 	[t].[type_desc] AS [Type],
 	[t].[is_ms_shipped] AS [IsMsShipped],
 	[t].[create_date] AS [CreatedOn], 
@@ -1043,7 +1343,7 @@ SELECT
 	[ep].[value] AS [Description],
 	CASE
 		WHEN [t].[principal_id] IS NULL
-			THEN N'dbo'
+			THEN [dps].[name]
 		ELSE
 			[dp].[name]
 	END AS [OwningPrincipal],
@@ -1160,6 +1460,13 @@ SELECT
 			CAST(0 AS bit)
 	END AS [HasNonclusteredHashIndex],
 	[cteI].[NonclusteredHashIndexes],
+	CASE
+		WHEN [cteI].[FulltextIndexes] IS NOT NULL
+			THEN CAST(1 AS bit)
+		ELSE
+			CAST(0 AS bit)
+	END AS [HasFulltextIndex],
+	[cteI].[FulltextIndexes],
 	/* ========== Triggers ========== */
 	CASE
 		WHEN [cteTrg].[Triggers] IS NOT NULL
@@ -1196,7 +1503,8 @@ SELECT
 	[cteRfO].[ReferencingObjects],
 	[cteRfdO].[ReferencedObjects],
 	/* ========== Permissions ========== */
-	[cteP].[Permissions],
+	[cteP].[TablePermissions],
+	[cteP].[ColumnPermissions],
 	/* ========== Pages ========== */
 	[cteTPag].[TotalPages],
 	[cteTPag].[UsedPages],
@@ -1229,9 +1537,9 @@ SELECT
 	[cteIT].[InternalTables],
 	/* ========== File Table Metadata ========== */
 	[t].[is_filetable] AS [IsFiletable],
-	[cteFTM].[IsEnabled],
-	[cteFTM].[DirectoryName],
-	[cteFTM].[FilenameCollation],
+	[cteFTM].[FiletableIsEnabled],
+	[cteFTM].[FiletableDirectoryName],
+	[cteFTM].[FiletableFilenameCollation],
 	[cteFTM].[FiletableSystemDefinedObjects],
 	/* ========== Graph Table Metadata ========== */
 	CASE
@@ -1282,15 +1590,11 @@ SELECT
 	OBJECT_NAME([t].[ledger_view_id]) AS [LedgerViewName],
 	[cteLH].[LedgerTableHistory],
 	[cteLH].[LedgerColumnHistory],
+	/* ========== Security Predicates ========== */
+	[cteSP].[SecurityPredicates],
 	/* ========== Other ========== */
 	[t].[is_published] AS [IsPublished], 
 	[t].[is_schema_published] AS [IsSchemaPublished],
-	CASE
-		WHEN [t].[lob_data_space_id] > 0
-			THEN CAST(1 AS bit)
-		ELSE
-			CAST(0 AS bit)
-	END AS [HasLOBData],
 	[t].[lob_data_space_id] AS [LobDataSpaceId],
 	[t].[uses_ansi_nulls] AS [UsesAnsiNulls], 
 	[t].[is_replicated] AS [IsReplicated], 
@@ -1312,7 +1616,11 @@ SELECT
 FROM
 	[sys].[tables] [t]
 LEFT JOIN
+	[sys].[schemas] [s] ON [t].[schema_id] = [s].[schema_id]
+LEFT JOIN
 	[sys].[database_principals] [dp] ON [t].[principal_id] = [dp].[principal_id]
+LEFT JOIN
+	[sys].[database_principals] [dps] ON [s].[principal_id] = [dps].[principal_id]
 LEFT JOIN
 	[sys].[extended_properties] [ep] ON [ep].[class] = 1 AND [ep].[minor_id] = 0 AND [ep].[name] = N'MS_Description' AND [t].[object_id] = [ep].[major_id]
 LEFT JOIN
@@ -1361,6 +1669,8 @@ LEFT JOIN
 	[cteExternalTableMetadata] [cteETM] ON [t].[object_id] = [cteETM].[ObjectId]
 LEFT JOIN
 	[cteLedgerHistory] [cteLH] ON [t].[object_id] = [cteLH].[ObjectId]
+LEFT JOIN
+	[cteSecurityPredicates] [cteSP] ON [t].[object_id] = [cteSP].[ObjectId]
 ORDER BY
 	[SchemaName] ASC,
 	[TableName] ASC;
